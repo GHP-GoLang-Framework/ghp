@@ -83,6 +83,9 @@ func transpile(page *pages.Page, src, out, origin string) error {
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", ghpPath, err)
 	}
+	// Methods are a page-level declaration: route generation reads them
+	// from the Page, not from the Program, so carry them over here.
+	page.Methods = program.Methods
 
 	// Directives carry the absolute path of the .ghp under origin so
 	// compiler errors, stack traces and debuggers resolve to the template

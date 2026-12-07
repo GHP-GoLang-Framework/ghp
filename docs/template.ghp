@@ -1,4 +1,5 @@
 <go:import ("fmt")/>
+<go:methods (GET, POST)/>
 <go
     expression
 />

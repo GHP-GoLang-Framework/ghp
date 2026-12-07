@@ -25,6 +25,24 @@ func TestGenerateSkipsImportNodes(t *testing.T) {
 	}
 }
 
+func TestGenerateSkipsMethodsNodes(t *testing.T) {
+	// <go:methods/> only changes which routes are registered; it must not
+	// leak a declaration into the handler body.
+	nodes := []ast.Node{
+		ast.NewMethods([]string{"GET", "POST"}, 1),
+		ast.NewText("hi", 2),
+	}
+
+	got, err := Generate(nodes)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	want := "io.WriteString(w, \"hi\")\n"
+	if got != want {
+		t.Errorf("Generate() = %q, want %q", got, want)
+	}
+}
+
 func TestGenerateBraceSpanningStatementProducesValidGo(t *testing.T) {
 	// GHP-7's task asks for a <go ...> that opens a brace and only
 	// closes in a later <go ...> tag, with HTML in between. This needs

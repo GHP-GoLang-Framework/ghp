@@ -3,6 +3,9 @@ package pages
 import (
 	"go/parser"
 	"go/token"
+	"reflect"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -75,6 +78,94 @@ func TestGenRoutesEmptySiteStillImportsHTTP(t *testing.T) {
 	fset := token.NewFileSet()
 	if _, err := parser.ParseFile(fset, "ghproutes.go", got, 0); err != nil {
 		t.Fatalf("empty-site routes are not valid Go: %v\n---\n%s", err, got)
+	}
+}
+
+// TestGenRoutesMethods covers the contract of <go:methods>: one route per
+// declared method, no automatic GET, and GET for a page with no declaration.
+func TestGenRoutesMethods(t *testing.T) {
+	files := []*Page{
+		{RelDir: "", FileName: "index", FuncName: "Index", PkgName: "main", Route: "/", Methods: []string{"GET"}},
+		{RelDir: "", FileName: "api", FuncName: "Api", PkgName: "main", Route: "/api", Methods: []string{"POST", "GET"}},
+		{RelDir: "", FileName: "only", FuncName: "Only", PkgName: "main", Route: "/only", Methods: []string{"POST"}},
+		{RelDir: "", FileName: "verbs", FuncName: "Verbs", PkgName: "main", Route: "/verbs", Methods: []string{"PUT", "PATCH", "DELETE"}},
+		{RelDir: "", FileName: "default", FuncName: "Default", PkgName: "main", Route: "/default"},
+	}
+
+	got := GenRoutes(files, "example.com/site")
+
+	for _, want := range []string{
+		`mux.HandleFunc("GET /", Index)`,
+		`mux.HandleFunc("GET /api", Api)`,
+		`mux.HandleFunc("POST /api", Api)`,
+		`mux.HandleFunc("POST /only", Only)`,
+		`mux.HandleFunc("DELETE /verbs", Verbs)`,
+		`mux.HandleFunc("PATCH /verbs", Verbs)`,
+		`mux.HandleFunc("PUT /verbs", Verbs)`,
+		`mux.HandleFunc("GET /default", Default)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, `mux.HandleFunc("GET /only"`) || strings.Contains(got, `mux.HandleFunc("GET /verbs"`) {
+		t.Errorf("GET was added automatically to a declared method set:\n%s", got)
+	}
+
+	wantPatterns := []string{
+		"DELETE /verbs", "GET /", "GET /api", "GET /default",
+		"POST /api", "POST /only", "PATCH /verbs", "PUT /verbs",
+	}
+	sort.Strings(wantPatterns)
+	found := regexp.MustCompile(`mux\.HandleFunc\("([^"]+)"`).FindAllStringSubmatch(got, -1)
+	gotPatterns := make([]string, 0, len(found))
+	for _, m := range found {
+		gotPatterns = append(gotPatterns, m[1])
+	}
+	if !reflect.DeepEqual(gotPatterns, wantPatterns) {
+		t.Errorf("patterns = %#v, want %#v:\n%s", gotPatterns, wantPatterns, got)
+	}
+
+	fset := token.NewFileSet()
+	if _, err := parser.ParseFile(fset, "ghproutes.go", got, 0); err != nil {
+		t.Fatalf("GenRoutes produced invalid Go: %v\n---\n%s", err, got)
+	}
+}
+
+// TestGenRoutesAllSubsets verifies all 31 possible method sets produce
+// exactly the matching mux patterns - no method dropped, none added - and
+// that the output is byte-for-byte the same on repeated generation.
+func TestGenRoutesAllSubsets(t *testing.T) {
+	all := []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+	re := regexp.MustCompile(`mux\.HandleFunc\("([^"]+)", Index\)`)
+
+	for mask := 1; mask < 1<<len(all); mask++ {
+		var methods []string
+		for i, name := range all {
+			if mask&(1<<i) != 0 {
+				methods = append(methods, name)
+			}
+		}
+
+		page := &Page{RelDir: "", FileName: "index", FuncName: "Index", PkgName: "main", Route: "/", Methods: methods}
+		got := GenRoutes([]*Page{page}, "example.com/site")
+
+		found := re.FindAllStringSubmatch(got, -1)
+		var patterns []string
+		for _, m := range found {
+			patterns = append(patterns, m[1])
+		}
+		want := make([]string, 0, len(methods))
+		for _, method := range methods {
+			want = append(want, method+" /")
+		}
+		sort.Strings(want)
+		if !reflect.DeepEqual(patterns, want) {
+			t.Errorf("methods %#v produced patterns %#v, want %#v", methods, patterns, want)
+		}
+		if again := GenRoutes([]*Page{page}, "example.com/site"); again != got {
+			t.Errorf("methods %#v produced unstable output", methods)
+		}
 	}
 }
 

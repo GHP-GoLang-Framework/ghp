@@ -16,6 +16,7 @@ const (
 	tagNone tagKind = iota
 
 	tagImport
+	tagMethods
 	tagStatement
 	tagEcho
 	tagIf
@@ -40,6 +41,7 @@ var tagHeads = []struct {
 	kind tagKind
 }{
 	{"go:import", tagImport},
+	{"go:methods", tagMethods},
 	{"go:if", tagIf},
 	{"go:else", tagElse},
 	{"go:elif", tagElif},

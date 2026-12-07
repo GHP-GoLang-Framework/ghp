@@ -414,7 +414,7 @@ func TestParseTemplateGhp(t *testing.T) {
 	}
 
 	wantKinds := []string{
-		"*ast.Import", "*ast.Text", "*ast.Statement", "*ast.Text",
+		"*ast.Import", "*ast.Text", "*ast.Methods", "*ast.Text", "*ast.Statement", "*ast.Text",
 		"*ast.Echo", "*ast.Text", "*ast.If", "*ast.Text",
 		"*ast.Switch", "*ast.Text", "*ast.For", "*ast.Text",
 	}

@@ -60,6 +60,12 @@ func TestParseEdgeCases(t *testing.T) {
 		{"same path under two aliases", "<go:import (a \"strings\")/>\n<go:import (b \"strings\")/>x", `line 2: "strings" is imported with alias "b", but line 1 already imports it with "a"`},
 		{"alias on an automatic package", `<go:import (myio "io")/>x<go= y />`, `line 1: "io" is managed automatically by the page and cannot be imported with an alias ("myio")`},
 		{"import nested two bodies deep", `<go:if a/><go:for i/><go:import ("fmt")/>x<go:endfor/><go:endif/>`, "line 1: <go:import> is not at the top level of the file - conditional imports do not exist in Go"},
+
+		// Methods are a page-level declaration too: a tag inside a body
+		// cannot change how the page is routed, so it must not be ignored.
+		{"methods nested in an if body", `<go:if a/><go:methods POST/>x<go:endif/>`, "line 1: <go:methods> is not at the top level of the file - methods are declared once per page"},
+		{"methods nested in a switch case", `<go:switch v/><go:case 1/><go:methods PUT/>x<go:endswitch/>`, "line 1: <go:methods> is not at the top level of the file - methods are declared once per page"},
+		{"methods nested in a for body", `<go:for i := range xs/><go:methods DELETE/>x<go:endfor/>`, "line 1: <go:methods> is not at the top level of the file - methods are declared once per page"},
 	}
 
 	for _, tt := range tests {

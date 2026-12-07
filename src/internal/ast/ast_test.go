@@ -3,9 +3,9 @@ package ast
 import "testing"
 
 // TestNodeLine confirms that Line() reports the value passed to the
-// constructor for each of the 7 node types, and that each of them actually
-// implements Node (by calling node() directly - only the ast package itself
-// can, since the method is unexported).
+// constructor for each node type, and that each of them actually implements
+// Node (by calling node() directly - only the ast package itself can, since
+// the method is unexported). See methods_test.go for the Methods node.
 func TestNodeLine(t *testing.T) {
 	tests := []struct {
 		name string
