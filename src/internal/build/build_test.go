@@ -68,6 +68,38 @@ func TestProjectSuccess(t *testing.T) {
 	}
 }
 
+// TestProjectUsesDeclaredMethods exercises the full build path: the tag is
+// read from the .ghp page and ends up in ghproutes.go as one mux pattern per
+// method, with no automatic GET for a page that declares POST alone.
+func TestProjectUsesDeclaredMethods(t *testing.T) {
+	src := minProject(t)
+	writeFile(t, src, "about.ghp", "<h1>About</h1>\n")
+	writeFile(t, src, "api.ghp", "<go:methods (GET, POST)/>api\n")
+	writeFile(t, src, "submit.ghp", "<go:methods POST/>submit\n")
+
+	if err := Project(src, "", ""); err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+
+	routes, err := os.ReadFile(filepath.Join(src, "ghproutes.go"))
+	if err != nil {
+		t.Fatalf("read ghproutes.go: %v", err)
+	}
+	for _, want := range []string{
+		`mux.HandleFunc("GET /about", About)`,
+		`mux.HandleFunc("GET /api", Api)`,
+		`mux.HandleFunc("POST /api", Api)`,
+		`mux.HandleFunc("POST /submit", Submit)`,
+	} {
+		if !strings.Contains(string(routes), want) {
+			t.Errorf("routes missing %q:\n%s", want, routes)
+		}
+	}
+	if strings.Contains(string(routes), `mux.HandleFunc("GET /submit"`) {
+		t.Errorf("GET was added automatically to /submit:\n%s", routes)
+	}
+}
+
 func TestProjectFailedPage(t *testing.T) {
 	src := minProject(t)
 	writeFile(t, src, "about.ghp", "<h1>About</h1>\n")

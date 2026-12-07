@@ -9,6 +9,7 @@ import (
 var tagKindNames = map[tagKind]string{
 	tagNone:        "text",
 	tagImport:      "<go:import/>",
+	tagMethods:     "<go:methods/>",
 	tagStatement:   "<go/>",
 	tagEcho:        "<go=/>",
 	tagIf:          "<go:if/>",
@@ -88,6 +89,13 @@ func buildNode(s *scanner, tok tagToken) (ast.Node, error) {
 			return nil, &SyntaxError{Line: tok.line, Message: err.Error()}
 		}
 		return ast.NewImport(paths, tok.line), nil
+
+	case tagMethods:
+		methods, err := parseMethods(tok.payload)
+		if err != nil {
+			return nil, &SyntaxError{Line: tok.line, Message: err.Error()}
+		}
+		return ast.NewMethods(methods, tok.line), nil
 
 	case tagStatement:
 		return ast.NewStatement(tok.payload, tok.line), nil
@@ -284,23 +292,31 @@ func hasContent(nodes []ast.Node) bool {
 	return false
 }
 
-// parseImportPaths splits a <go:import (...)/> payload into its individual
-// paths. GHP mirrors Go's own import syntax: parentheses hold one path per
-// line (or comma-separated), each optionally prefixed with an alias.
-func parseImportPaths(payload string) ([]ast.ImportPath, error) {
+// splitItems breaks a parenthesized tag payload into its entries. Both
+// <go:import> and <go:methods> use the same shape: one entry per line or
+// comma-separated, optionally wrapped in a pair of parentheses.
+func splitItems(payload string) []string {
 	inner := strings.TrimSpace(payload)
 	inner = strings.TrimPrefix(inner, "(")
 	inner = strings.TrimSuffix(inner, ")")
 
-	var paths []ast.ImportPath
+	var items []string
 	for _, item := range strings.FieldsFunc(inner, func(r rune) bool {
 		return r == '\n' || r == ','
 	}) {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
 		}
+	}
+	return items
+}
 
+// parseImportPaths splits a <go:import (...)/> payload into its individual
+// paths. GHP mirrors Go's own import syntax: parentheses hold one path per
+// line (or comma-separated), each optionally prefixed with an alias.
+func parseImportPaths(payload string) ([]ast.ImportPath, error) {
+	var paths []ast.ImportPath
+	for _, item := range splitItems(payload) {
 		var alias, path string
 		switch fields := strings.Fields(item); len(fields) {
 		case 1:
@@ -326,4 +342,30 @@ func parseImportPaths(payload string) ([]ast.ImportPath, error) {
 		return nil, fmt.Errorf("empty <go:import>")
 	}
 	return paths, nil
+}
+
+// parseMethods splits a <go:methods .../> payload into method names. A lone
+// name and a parenthesized list are both accepted; names are case-insensitive
+// and normalized to the upper case net/http uses in a method pattern.
+func parseMethods(payload string) ([]string, error) {
+	inner := strings.TrimSpace(payload)
+	open := strings.HasPrefix(inner, "(")
+	closed := strings.HasSuffix(inner, ")")
+	if open != closed {
+		return nil, fmt.Errorf("<go:methods> parentheses must be balanced")
+	}
+
+	var methods []string
+	for _, item := range splitItems(inner) {
+		name := strings.ToUpper(item)
+		if !ast.IsHTTPMethod(name) {
+			return nil, fmt.Errorf("<go:methods> unsupported HTTP method %q (use GET, POST, PUT, PATCH or DELETE)", item)
+		}
+		methods = append(methods, name)
+	}
+
+	if len(methods) == 0 {
+		return nil, fmt.Errorf("<go:methods> requires at least one HTTP method")
+	}
+	return methods, nil
 }

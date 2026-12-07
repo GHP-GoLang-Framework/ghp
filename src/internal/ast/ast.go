@@ -126,6 +126,11 @@ type Program struct {
 	// declared. Ex: {"fmt": {Path: "fmt"}, "strings": {Alias: "s",
 	// Path: "strings"}}. See CollectImports.
 	Imports map[string]ImportPath
+
+	// Methods is the set of HTTP methods the page is served for. It is GET
+	// when the page has no <go:methods/> tag; when the tag is present it is
+	// exactly the declared list, with no automatic GET. See CollectMethods.
+	Methods []string
 }
 
 func NewText(value string, line int) *Text {

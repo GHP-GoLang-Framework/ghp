@@ -8,9 +8,10 @@ import (
 	"ghp/src/internal/goimports"
 )
 
-// genRoute pairs a ServeMux route with the handler that serves it.
+// genRoute pairs a ServeMux pattern ("METHOD /path") with the handler that
+// serves it. One page with several methods produces one route per method.
 type genRoute struct {
-	path    string
+	pattern string
 	handler string
 }
 
@@ -36,9 +37,12 @@ func NewServer() *http.ServeMux {
 // page in pages on a ServeMux through AddRoutes. Pages in a subdirectory
 // (PkgName other than "main") are imported as <module>/<RelDir> and
 // referenced as PkgName.FuncName; pages of the main package live in it and
-// are referenced unqualified. Only the GET method is emitted for now.
-// Ex: module "example.com/site", blog/[slug].ghp ->
-// mux.HandleFunc("GET /blog/{slug}", blog.BlogSlug).
+// are referenced unqualified. Each page is registered once per method it
+// declares (GET when it declares none), with all its methods sharing the
+// same handler.
+// Ex: module "example.com/site", blog/[slug].ghp with GET and POST ->
+// mux.HandleFunc("GET /blog/{slug}", blog.BlogSlug) and
+// mux.HandleFunc("POST /blog/{slug}", blog.BlogSlug).
 func GenRoutes(pages []*Page, module string) string {
 	imports := map[string]bool{}
 	routes := make([]genRoute, 0, len(pages))
@@ -49,10 +53,14 @@ func GenRoutes(pages []*Page, module string) string {
 			handler = p.PkgName + "." + p.FuncName
 			imports[module+"/"+p.RelDir] = true
 		}
-		routes = append(routes, genRoute{p.route(), handler})
+		for _, method := range p.routeMethods() {
+			routes = append(routes, genRoute{method + " " + p.route(), handler})
+		}
 	}
 
-	sort.Slice(routes, func(i, j int) bool { return routes[i].path < routes[j].path })
+	// Sorting the full pattern keeps the output stable when one page owns
+	// several methods on the same path.
+	sort.Slice(routes, func(i, j int) bool { return routes[i].pattern < routes[j].pattern })
 
 	return fmt.Sprintf(ghpRoutesTmpl, importBlock(imports), routeBlock(routes))
 }
@@ -71,13 +79,13 @@ func importBlock(imports map[string]bool) string {
 	return goimports.Compact(specs)
 }
 
-// routeBlock renders one mux.HandleFunc call per route, sorted by path.
-// Ex: [{"/about", "About"}] ->
+// routeBlock renders one mux.HandleFunc call per route, sorted by pattern.
+// Ex: [{"GET /about", "About"}] ->
 // "\tmux.HandleFunc(\"GET /about\", About)\n".
 func routeBlock(routes []genRoute) string {
 	lines := make([]string, 0, len(routes))
 	for _, r := range routes {
-		lines = append(lines, fmt.Sprintf("\tmux.HandleFunc(\"GET %s\", %s)", r.path, r.handler))
+		lines = append(lines, fmt.Sprintf("\tmux.HandleFunc(%q, %s)", r.pattern, r.handler))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

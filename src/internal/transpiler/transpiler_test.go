@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -46,6 +47,34 @@ func TestTranspileSuccess(t *testing.T) {
 
 	if !strings.Contains(buf.String(), "["+colors.Green("OK")+"]") {
 		t.Errorf("status line missing OK: %q", buf.String())
+	}
+}
+
+func TestTranspileCarriesPageMethods(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"no tag defaults to GET", "<h1>Hi</h1>\n", []string{"GET"}},
+		{"single method", "<go:methods POST/>hi\n", []string{"POST"}},
+		{"list", "<go:methods (GET, PUT, DELETE)/>hi\n", []string{"GET", "PUT", "DELETE"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePage(t, root, "api.ghp", tt.src)
+			out := t.TempDir()
+
+			page := pages.NewPage("api.ghp")
+			if err := transpileTo(page, root, out, root, &bytes.Buffer{}); err != nil {
+				t.Fatalf("transpileTo: %v", err)
+			}
+			if !reflect.DeepEqual(page.Methods, tt.want) {
+				t.Errorf("page.Methods = %#v, want %#v", page.Methods, tt.want)
+			}
+		})
 	}
 }
 

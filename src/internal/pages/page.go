@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"ghp/src/internal/ast"
 	"ghp/src/internal/textutil"
 )
 
@@ -15,6 +16,10 @@ type Page struct {
 	FuncName string
 	PkgName  string
 	Route    string
+
+	// Methods holds the HTTP methods this page is registered for. The
+	// transpiler fills it from the parsed page; an empty set means GET.
+	Methods []string
 }
 
 // Go returns the path to the generated Go file, rooted at root. The file base
@@ -35,6 +40,16 @@ func (p *Page) Ghp(root string) string {
 // blog/[slug].ghp -> "/blog/{slug}", blog/index.ghp -> "/blog".
 func (p *Page) route() string {
 	return p.Route
+}
+
+// routeMethods returns the methods to register for p. A Page built by hand
+// (in tests or by another tool) has no Methods yet, and keeps the same GET
+// behavior as a .ghp page without a <go:methods/> tag.
+func (p *Page) routeMethods() []string {
+	if len(p.Methods) == 0 {
+		return ast.DefaultMethods()
+	}
+	return p.Methods
 }
 
 // computeRoute maps a page to its ServeMux route. An "index" page maps to

@@ -65,6 +65,10 @@ func generateNode(b *strings.Builder, file string, n ast.Node) error {
 		// collects every *ast.Import in the file separately, to build
 		// the import(...) block once, deduplicated.
 		return nil
+	case *ast.Methods:
+		// Methods, like imports, are a page-level declaration: they only
+		// affect the routes written by pages.GenRoutes, never the handler.
+		return nil
 	case *ast.Text:
 		genText(b, file, node)
 	case *ast.Echo:
@@ -84,7 +88,7 @@ func generateNode(b *strings.Builder, file string, n ast.Node) error {
 		// method), so nothing outside this switch can construct a value
 		// that lands here; the one value that does is nil, which is why
 		// %T is printed without touching any method on n. It stays as a
-		// guardrail: if ast ever grows an 8th node type, this is what
+		// guardrail: if ast ever grows another node type, this is what
 		// stops it from silently vanishing from generated pages instead
 		// of failing loudly.
 		return fmt.Errorf("codegen: no generator registered for %T", n)

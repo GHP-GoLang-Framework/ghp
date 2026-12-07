@@ -17,7 +17,9 @@ import (
 // Parse reads a .ghp source and returns its tree in source order, plus the
 // set of packages the page needs (Program.Imports): the ones GHP generates
 // code for (net/http, and fmt/html/io when the page echoes or prints) and
-// every <go:import (...)/> the page declared, already deduplicated.
+// every <go:import (...)/> the page declared, already deduplicated. It also
+// resolves Program.Methods: GET when no <go:methods/> is declared, otherwise
+// exactly the declared list.
 func Parse(source string) (*ast.Program, error) {
 	nodes, _, err := parseNodes(newScanner(source), nil)
 	if err != nil {
@@ -29,7 +31,12 @@ func Parse(source string) (*ast.Program, error) {
 		return nil, err
 	}
 
-	return &ast.Program{Nodes: nodes, Imports: imports}, nil
+	methods, err := ast.CollectMethods(nodes)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ast.Program{Nodes: nodes, Imports: imports, Methods: methods}, nil
 }
 
 // SyntaxError reports a problem found while scanning the source, together

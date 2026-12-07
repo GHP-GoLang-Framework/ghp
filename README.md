@@ -42,6 +42,7 @@ A page is an HTTP handler, so a breakpoint fires when a request reaches the rout
 
 ```html
 <go:import ("fmt")/>
+<go:methods (GET, POST)/>
 
 <go
     items := []string{"café", "chá", "suco"}
@@ -77,6 +78,7 @@ This example illustrates the intended template syntax. Refer to [`docs/template.
 | Tag | Purpose |
 | --- | --- |
 | `<go:import (...)/>` | Imports packages available to the page. |
+| `<go:methods GET/>` or `<go:methods (GET, POST)/>` | Selects the HTTP methods served by the page. |
 | `<go .../>` | Executes a Go statement or block of statements. |
 | `<go= expression/>` | Evaluates a Go expression and writes its value to the response. |
 | `<go:if/>`, `<go:elif/>`, `<go:else/>`, `<go:endif/>` | Conditional control flow. |
@@ -87,6 +89,17 @@ This example illustrates the intended template syntax. Refer to [`docs/template.
 actually echoes or prints — no need to declare them. Importing one of them
 under an alias is rejected, since the generated code calls them by their
 default name.
+
+A page answers to `GET` by default. `<go:methods/>` declares its methods: one
+name or a parenthesized list separated by commas or newlines. Supported names
+are `GET`, `POST`, `PUT`, `PATCH` and `DELETE` (case-insensitive, normalized to
+upper case). When the tag is present, the list is used exactly as written —
+`GET` is **not** added automatically, so `<go:methods POST/>` registers only
+`POST`. `net/http` answers other methods on that path with `405 Method Not
+Allowed`, unless another pattern matches first (an index page's `GET /` is a
+catch-all, and `GET` routes also answer `HEAD`). All declared methods share
+the same handler; use `r.Method` in the page when each method needs a
+different response.
 
 Routing is per file: `pages/index.ghp` becomes `/`, `pages/blog/[slug].ghp` becomes `/blog/{slug}`.
 
@@ -128,7 +141,7 @@ Use `make help` to list all available commands. The testing guide explains test 
 | ✅ Done | Editor support: [VS Code](https://github.com/GHP-GoLang-Framework/ghp-vscode), [tree-sitter](https://github.com/GHP-GoLang-Framework/tree-sitter-ghp), and [Zed](https://github.com/GHP-GoLang-Framework/ghp-zed) (initial) |
 | ✅ Done | Examples: [ghp-model](https://github.com/GHP-GoLang-Framework/ghp-model) (blog) and [url-shortener](https://github.com/GHP-GoLang-Framework/url-shortener) |
 | 🚧 In progress | Windows installer with self-update for Lumen ([#64](https://github.com/castrogusttavo/lumen-text/pull/64)) |
-| ⏳ Next | All HTTP methods working: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
+| ✅ Done | All HTTP methods working: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
 | ⏳ Next | `require` for reusing `.ghp` files |
 | ⏳ Next | AI-generated documentation |
 
