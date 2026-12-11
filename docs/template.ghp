@@ -1,5 +1,6 @@
 <go:import ("fmt")/>
 <go:methods (GET, POST)/>
+<go:require "partials/header.ghp"/>
 <go
     expression
 />

@@ -11,6 +11,7 @@ func TestMatchTagHead(t *testing.T) {
 	}{
 		{"import", `go:import ("fmt")/>`, tagImport, len("go:import")},
 		{"methods", `go:methods (GET, POST)/>`, tagMethods, len("go:methods")},
+		{"require", `go:require "partials/head.ghp"/>`, tagRequire, len("go:require")},
 		{"echo", `go= expression />`, tagEcho, len("go=")},
 		{"statement", `go code />`, tagStatement, len("go")},
 		{"if", `go:if a == b/>`, tagIf, len("go:if")},
@@ -36,6 +37,7 @@ func TestMatchTagHead(t *testing.T) {
 		{"identifier longer than go:if", `go:iffy/>`, tagNone, 0},
 		{"identifier longer than go:for", `go:format/>`, tagNone, 0},
 		{"identifier longer than go:methods", `go:methodsz/>`, tagNone, 0},
+		{"identifier longer than go:require", `go:requires "x"/>`, tagNone, 0},
 		{"identifier longer than go:endif", `go:endifx/>`, tagNone, 0},
 		{"bare go followed by letter", `gopher>`, tagNone, 0},
 		{"dangling colon", `go:`, tagNone, 0},

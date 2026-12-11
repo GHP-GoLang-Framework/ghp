@@ -268,6 +268,115 @@ func main() {
 	}
 }
 
+// serveProject builds a throwaway GHP project, starts its binary on a free
+// port and returns the base URL. Cleanup stops the process at test end.
+func serveProject(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	writeProjectFile(t, root, "go.mod", "module example.com/site\n\ngo 1.26\n")
+	writeProjectFile(t, root, "main.go", `package main
+
+import (
+	"log"
+	"net/http"
+	"os"
+)
+
+func main() {
+	mux := http.NewServeMux()
+	AddRoutes(mux)
+	log.Fatal(http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), mux))
+}
+`)
+	for rel, content := range files {
+		writeProjectFile(t, root, rel, content)
+	}
+
+	bin := filepath.Join(root, "server")
+	if err := build.Project(root, "", bin); err != nil {
+		t.Fatalf("build.Project: %v", err)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	if err := ln.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), "PORT="+port)
+	var serverOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &serverOut, &serverOut
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+
+	base := "http://127.0.0.1:" + port
+	client := &http.Client{Timeout: 2 * time.Second}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := client.Get(base + "/")
+		if err == nil {
+			resp.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start: %v\n%s", err, serverOut.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return base
+}
+
+// TestRequireServesNestedPartials proves a real server renders content from
+// a required GHP file whose own require points at a third file. Every level
+// is parsed as GHP: the Go statement defines a variable that both the
+// partial and the page echo.
+func TestRequireServesNestedPartials(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipped in short mode (go test -short)")
+	}
+
+	base := serveProject(t, map[string]string{
+		"index.ghp": `<go:require "partials/head.ghp"/>
+<body><go= title /></body>
+`,
+		"partials/head.ghp": `<go:require "../shared/title.ghp"/>
+<header><go= title /></header>
+`,
+		"shared/title.ghp": `<go
+	title := "Included"
+/>
+<go= title />
+`,
+	})
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	for round := 0; round < 5; round++ {
+		resp, err := client.Get(base + "/")
+		if err != nil {
+			t.Fatalf("GET /: %v", err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body: %q", resp.StatusCode, body)
+		}
+		for _, want := range []string{"<header>Included</header>", "<body>Included</body>"} {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("body = %q, want it to contain %q", body, want)
+			}
+		}
+	}
+}
+
 // TestLineDirectivesPointToGhp proves compiler errors in generated code
 // resolve to the original .ghp line, the foundation for debugger support.
 func TestLineDirectivesPointToGhp(t *testing.T) {

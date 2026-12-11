@@ -72,6 +72,31 @@ func statusCol(w int) int {
 	return w * 8 / 10
 }
 
+// loadRequired implements parser.SourceLoader for pages on disk. Relative
+// paths are resolved from the directory of the file containing the tag, and
+// the returned path is absolute so a nested require resolves from its own
+// directory and cycles can be recognized.
+func loadRequired(from, path string) (string, string, error) {
+	full := path
+	if !filepath.IsAbs(path) {
+		dir := "."
+		if from != "" {
+			dir = filepath.Dir(from)
+		}
+		full = filepath.Join(dir, path)
+	}
+
+	abs, err := filepath.Abs(full)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve %q: %w", path, err)
+	}
+	data, err := fsutil.ReadFile(full)
+	if err != nil {
+		return "", "", err
+	}
+	return string(data), filepath.ToSlash(abs), nil
+}
+
 func transpile(page *pages.Page, src, out, origin string) error {
 	ghpPath := page.Ghp(src)
 	content, err := fsutil.ReadFile(ghpPath)
@@ -79,7 +104,13 @@ func transpile(page *pages.Page, src, out, origin string) error {
 		return err
 	}
 
-	program, err := parser.Parse(string(content))
+	// Requires resolve against the file that contains the tag, and the
+	// canonical path keeps nested requires and cycle detection consistent.
+	rootPath, err := filepath.Abs(ghpPath)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", ghpPath, err)
+	}
+	program, err := parser.ParseWith(string(content), filepath.ToSlash(rootPath), loadRequired)
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", ghpPath, err)
 	}

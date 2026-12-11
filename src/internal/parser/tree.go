@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"ghp/src/internal/ast"
+	"strconv"
 	"strings"
 )
 
@@ -10,6 +11,7 @@ var tagKindNames = map[tagKind]string{
 	tagNone:        "text",
 	tagImport:      "<go:import/>",
 	tagMethods:     "<go:methods/>",
+	tagRequire:     "<go:require/>",
 	tagStatement:   "<go/>",
 	tagEcho:        "<go=/>",
 	tagIf:          "<go:if/>",
@@ -69,36 +71,43 @@ func parseNodes(s *scanner, stop map[tagKind]bool) ([]ast.Node, tagToken, error)
 			return nodes, tok, nil
 		}
 
-		node, err := buildNode(s, tok)
+		built, err := buildNode(s, tok)
 		if err != nil {
 			return nil, tagToken{}, err
 		}
-		nodes = append(nodes, node)
+		// A require expands to the whole tree of the required file, not
+		// one node, so buildNode returns a slice and it is spliced here at
+		// the tag's position.
+		nodes = append(nodes, built...)
 	}
 }
 
 // buildNode consumes the body (and any nested tags) belonging to tok and
-// returns the finished node. tok has already been read from s; buildNode
+// returns the finished nodes. tok has already been read from s; buildNode
 // is responsible for reading everything up to and including tok's
-// matching close tag, for tags that have one.
-func buildNode(s *scanner, tok tagToken) (ast.Node, error) {
+// matching close tag, for tags that have one. Most tags yield one node;
+// <go:require/> yields the whole tree of the required file.
+func buildNode(s *scanner, tok tagToken) ([]ast.Node, error) {
 	switch tok.kind {
 	case tagImport:
 		paths, err := parseImportPaths(tok.payload)
 		if err != nil {
 			return nil, &SyntaxError{Line: tok.line, Message: err.Error()}
 		}
-		return ast.NewImport(paths, tok.line), nil
+		return []ast.Node{ast.NewImport(paths, tok.line)}, nil
 
 	case tagMethods:
 		methods, err := parseMethods(tok.payload)
 		if err != nil {
 			return nil, &SyntaxError{Line: tok.line, Message: err.Error()}
 		}
-		return ast.NewMethods(methods, tok.line), nil
+		return []ast.Node{ast.NewMethods(methods, tok.line)}, nil
+
+	case tagRequire:
+		return buildRequire(s, tok)
 
 	case tagStatement:
-		return ast.NewStatement(tok.payload, tok.line), nil
+		return []ast.Node{ast.NewStatement(tok.payload, tok.line)}, nil
 
 	case tagEcho:
 		// An empty <go= /> would generate fmt.Sprint() - valid Go that
@@ -106,7 +115,7 @@ func buildNode(s *scanner, tok tagToken) (ast.Node, error) {
 		if tok.payload == "" {
 			return nil, &SyntaxError{Line: tok.line, Message: "<go=> requires an expression"}
 		}
-		return ast.NewEcho(tok.payload, tok.line), nil
+		return []ast.Node{ast.NewEcho(tok.payload, tok.line)}, nil
 
 	case tagIf:
 		// Checked here, before the body is read, so the report points
@@ -114,10 +123,18 @@ func buildNode(s *scanner, tok tagToken) (ast.Node, error) {
 		if tok.payload == "" {
 			return nil, &SyntaxError{Line: tok.line, Message: "<go:if> requires a condition"}
 		}
-		return buildIf(s, tok)
+		node, err := buildIf(s, tok)
+		if err != nil {
+			return nil, err
+		}
+		return []ast.Node{node}, nil
 
 	case tagSwitch:
-		return buildSwitch(s, tok)
+		node, err := buildSwitch(s, tok)
+		if err != nil {
+			return nil, err
+		}
+		return []ast.Node{node}, nil
 
 	case tagFor:
 		// An empty <go:for/> compiles into `for {}` - an infinite loop
@@ -136,7 +153,7 @@ func buildNode(s *scanner, tok tagToken) (ast.Node, error) {
 		if err := rejectPayload(close); err != nil {
 			return nil, err
 		}
-		return ast.NewFor(tok.payload, body, tok.line), nil
+		return []ast.Node{ast.NewFor(tok.payload, body, tok.line)}, nil
 
 	default:
 		return nil, &SyntaxError{Line: tok.line, Message: fmt.Sprintf("unexpected %s here", tok.kind)}
@@ -368,4 +385,75 @@ func parseMethods(payload string) ([]string, error) {
 		return nil, fmt.Errorf("<go:methods> requires at least one HTTP method")
 	}
 	return methods, nil
+}
+
+// parseRequirePath reads the single quoted file path of a <go:require/>
+// tag. strconv.Unquote handles both double-quoted and backquoted strings,
+// and rejects anything after the closing quote, so "a" "b" is an error
+// rather than a silently ignored second path.
+func parseRequirePath(payload string) (string, error) {
+	if payload == "" {
+		return "", fmt.Errorf("<go:require> requires a quoted file path")
+	}
+	// Go's Unquote also accepts single-quoted rune literals; those are not
+	// file paths, so only strings and raw strings are valid here.
+	if payload[0] != '"' && payload[0] != '`' {
+		return "", fmt.Errorf("<go:require> path %s must be a non-empty quoted string", payload)
+	}
+	path, err := strconv.Unquote(payload)
+	if err != nil || path == "" {
+		return "", fmt.Errorf("<go:require> path %s must be a non-empty quoted string", payload)
+	}
+	return path, nil
+}
+
+// buildRequire loads the required file and parses it with the same loader,
+// so a required GHP file can require others in turn. The nodes come back
+// spliced at this tag's position; the tag itself leaves no node behind.
+func buildRequire(s *scanner, tok tagToken) ([]ast.Node, error) {
+	path, err := parseRequirePath(tok.payload)
+	if err != nil {
+		return nil, &SyntaxError{Line: tok.line, Message: err.Error()}
+	}
+	if s.loader == nil {
+		return nil, &SyntaxError{Line: tok.line, Message: "<go:require> needs a file loader (use ParseWith)"}
+	}
+
+	source, resolved, err := s.loader(s.from, path)
+	if err != nil {
+		return nil, &SyntaxError{Line: tok.line, Message: fmt.Sprintf("require %q", path), Err: err}
+	}
+	if resolved == "" {
+		return nil, &SyntaxError{Line: tok.line, Message: fmt.Sprintf("require %q: loader returned an empty path", path)}
+	}
+	for _, frame := range s.chain {
+		if frame.path == resolved {
+			return nil, &SyntaxError{Line: tok.line, Message: "<go:require> cycle: " + cycleText(s.chain, resolved)}
+		}
+	}
+
+	chain := make([]includeFrame, len(s.chain), len(s.chain)+1)
+	copy(chain, s.chain)
+	chain = append(chain, includeFrame{path: resolved, line: tok.line})
+	included, _, err := parseNodes(newIncludeScanner(source, resolved, s.loader, chain), nil)
+	if err != nil {
+		return nil, withIncludeFile(err, resolved)
+	}
+	return included, nil
+}
+
+// cycleText renders the active chain as
+// "index.ghp -> a.ghp:1 -> b.ghp:2 -> a.ghp", naming the require line that
+// led to each file. The root frame has no line because it was never required.
+func cycleText(chain []includeFrame, repeated string) string {
+	parts := make([]string, 0, len(chain)+1)
+	for _, frame := range chain {
+		if frame.line == 0 {
+			parts = append(parts, frame.path)
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s:%d", frame.path, frame.line))
+	}
+	parts = append(parts, repeated)
+	return strings.Join(parts, " -> ")
 }

@@ -17,6 +17,7 @@ const (
 
 	tagImport
 	tagMethods
+	tagRequire
 	tagStatement
 	tagEcho
 	tagIf
@@ -42,6 +43,7 @@ var tagHeads = []struct {
 }{
 	{"go:import", tagImport},
 	{"go:methods", tagMethods},
+	{"go:require", tagRequire},
 	{"go:if", tagIf},
 	{"go:else", tagElse},
 	{"go:elif", tagElif},

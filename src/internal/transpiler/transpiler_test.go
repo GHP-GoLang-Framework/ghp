@@ -78,6 +78,91 @@ func TestTranspileCarriesPageMethods(t *testing.T) {
 	}
 }
 
+func TestTranspileRequiresNestedGhpFiles(t *testing.T) {
+	src := t.TempDir()
+	writePage(t, src, "pages/index.ghp", `<go:require "partials/head.ghp"/>
+<go= title />
+`)
+	writePage(t, src, "pages/partials/head.ghp", `<go:require "../shared/title.ghp"/>
+<h2><go= title /></h2>
+`)
+	writePage(t, src, "pages/shared/title.ghp", `<go
+	title := "Hello"
+/>
+<go= title />
+`)
+	out := t.TempDir()
+
+	page := pages.NewPage("pages/index.ghp")
+	if err := transpileTo(page, src, out, src, &bytes.Buffer{}); err != nil {
+		t.Fatalf("transpileTo: %v", err)
+	}
+	got, err := os.ReadFile(page.Go(out))
+	if err != nil {
+		t.Fatalf("generated file: %v", err)
+	}
+	for _, want := range []string{`title := "Hello"`, `<h2>`, `fmt.Sprint(title)`} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("generated file missing %q:\n%s", want, got)
+		}
+	}
+	// The included declaration runs before the page's echo of title.
+	if strings.Index(string(got), `title := "Hello"`) > strings.Index(string(got), `fmt.Sprint(title)`) {
+		t.Errorf("required statement was emitted after the page's echo:\n%s", got)
+	}
+}
+
+func TestTranspileRequireMissingFile(t *testing.T) {
+	src := t.TempDir()
+	writePage(t, src, "index.ghp", `<go:require "partials/missing.ghp"/>
+`)
+	out := t.TempDir()
+
+	page := pages.NewPage("index.ghp")
+	err := transpileTo(page, src, out, src, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("expected a missing-file error")
+	}
+	if !strings.Contains(err.Error(), `require "partials/missing.ghp"`) {
+		t.Errorf("error = %q, want the require path", err)
+	}
+	if _, statErr := os.Stat(page.Go(out)); !os.IsNotExist(statErr) {
+		t.Errorf("no .go file should be written on failure")
+	}
+}
+
+func TestTranspileRequireCycle(t *testing.T) {
+	src := t.TempDir()
+	writePage(t, src, "a.ghp", `<go:require "b.ghp"/>`)
+	writePage(t, src, "b.ghp", `<go:require "a.ghp"/>`)
+	out := t.TempDir()
+
+	page := pages.NewPage("a.ghp")
+	err := transpileTo(page, src, out, src, &bytes.Buffer{})
+	if err == nil {
+		t.Fatal("expected a cycle error")
+	}
+	if !strings.Contains(err.Error(), "<go:require> cycle") {
+		t.Errorf("error = %q, want a cycle report", err)
+	}
+}
+
+func TestLoadRequiredAbsolutePath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "part.ghp")
+	writePage(t, dir, "part.ghp", "hi")
+	source, resolved, err := loadRequired("", path)
+	if err != nil {
+		t.Fatalf("loadRequired: %v", err)
+	}
+	if source != "hi" {
+		t.Errorf("source = %q, want %q", source, "hi")
+	}
+	if resolved != filepath.ToSlash(path) {
+		t.Errorf("resolved = %q, want %q", resolved, filepath.ToSlash(path))
+	}
+}
+
 func TestTranspileReadError(t *testing.T) {
 	src := t.TempDir()
 	out := t.TempDir()

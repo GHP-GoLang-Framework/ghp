@@ -100,6 +100,73 @@ func TestProjectUsesDeclaredMethods(t *testing.T) {
 	}
 }
 
+// TestProjectRequiresPartialGhp checks that required files travel through
+// staging: a partial nested in a subdirectory is copied, parsed and inlined
+// into the page that requires it before the binary is compiled.
+func TestProjectRequiresPartialGhp(t *testing.T) {
+	src := minProject(t)
+	writeFile(t, src, "index.ghp", `<go:require "partials/head.ghp"/>
+<main><go= title /></main>
+`)
+	writeFile(t, src, "partials/head.ghp", `<go:require "../shared/title.ghp"/>
+<header><go= title /></header>
+`)
+	writeFile(t, src, "shared/title.ghp", `<go
+	title := "From partial"
+/>
+<go= title />
+`)
+
+	// Keep the staged tree so the generated page can be inspected; Project
+	// removes it on return.
+	staged, err := Stage(src)
+	if err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	defer os.RemoveAll(staged)
+	if err := CompileWith(src, staged, src, filepath.Join(t.TempDir(), "app"), Options{}); err != nil {
+		t.Fatalf("CompileWith: %v", err)
+	}
+
+	generated, err := os.ReadFile(filepath.Join(staged, "index.go"))
+	if err != nil {
+		t.Fatalf("read generated page: %v", err)
+	}
+	for _, want := range []string{`title := "From partial"`, "<header>", "<main>"} {
+		if !strings.Contains(string(generated), want) {
+			t.Errorf("generated page missing %q:\n%s", want, generated)
+		}
+	}
+	if strings.Index(string(generated), `title := "From partial"`) > strings.Index(string(generated), "<header>") {
+		t.Errorf("require was not expanded before the rest of the page:\n%s", generated)
+	}
+
+	// Staging copies .ghp files, so a required partial also appears as a
+	// discovered page with its own route. This is documented today's
+	// behavior, not the final word on partial routing.
+	routes, err := os.ReadFile(filepath.Join(staged, "ghproutes.go"))
+	if err != nil {
+		t.Fatalf("read ghproutes.go: %v", err)
+	}
+	if !strings.Contains(string(routes), `mux.HandleFunc("GET /partials/head", partials.Head)`) {
+		t.Errorf("unexpected ghproutes.go:\n%s", routes)
+	}
+}
+
+func TestProjectRequireMissingFile(t *testing.T) {
+	src := minProject(t)
+	writeFile(t, src, "index.ghp", `<go:require "partials/missing.ghp"/>
+`)
+
+	err := Project(src, "", "")
+	if err == nil {
+		t.Fatal("expected a failure when a required file is missing")
+	}
+	if !strings.Contains(err.Error(), "skipping binary") {
+		t.Errorf("error = %q, want mention of skipping binary", err)
+	}
+}
+
 func TestProjectFailedPage(t *testing.T) {
 	src := minProject(t)
 	writeFile(t, src, "about.ghp", "<h1>About</h1>\n")

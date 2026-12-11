@@ -79,6 +79,7 @@ This example illustrates the intended template syntax. Refer to [`docs/template.
 | --- | --- |
 | `<go:import (...)/>` | Imports packages available to the page. |
 | `<go:methods GET/>` or `<go:methods (GET, POST)/>` | Selects the HTTP methods served by the page. |
+| `<go:require "path"/>` | Includes another `.ghp` file at the tag's position. |
 | `<go .../>` | Executes a Go statement or block of statements. |
 | `<go= expression/>` | Evaluates a Go expression and writes its value to the response. |
 | `<go:if/>`, `<go:elif/>`, `<go:else/>`, `<go:endif/>` | Conditional control flow. |
@@ -100,6 +101,19 @@ Allowed`, unless another pattern matches first (an index page's `GET /` is a
 catch-all, and `GET` routes also answer `HEAD`). All declared methods share
 the same handler; use `r.Method` in the page when each method needs a
 different response.
+
+`<go:require "partials/head.ghp"/>` loads another file while the page is
+parsed and splices its tree in at the tag's position, so statements in the
+required file run before the rest of the page and can declare values the
+page uses. Paths are relative to the file containing the tag. A required GHP
+file is interpreted like any other page — its imports, methods, conditions
+and loops all apply to the including page — and it can require further files.
+A missing file or a require cycle is reported at build time with the file and
+line of the tag.
+
+Two current limitations: a required `.ghp` file is still discovered as a page
+and gets its own route, and `//line` directives in included content point at
+the including page rather than the included file.
 
 Routing is per file: `pages/index.ghp` becomes `/`, `pages/blog/[slug].ghp` becomes `/blog/{slug}`.
 
@@ -142,7 +156,7 @@ Use `make help` to list all available commands. The testing guide explains test 
 | ✅ Done | Examples: [ghp-model](https://github.com/GHP-GoLang-Framework/ghp-model) (blog) and [url-shortener](https://github.com/GHP-GoLang-Framework/url-shortener) |
 | 🚧 In progress | Windows installer with self-update for Lumen ([#64](https://github.com/castrogusttavo/lumen-text/pull/64)) |
 | ✅ Done | All HTTP methods working: `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
-| ⏳ Next | `require` for reusing `.ghp` files |
+| ✅ Done | `require` for reusing `.ghp` files |
 | ⏳ Next | AI-generated documentation |
 
 See [`ROADMAP.md`](ROADMAP.md) for every merged PR, the other repositories, and known limitations.

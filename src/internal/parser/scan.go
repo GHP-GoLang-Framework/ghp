@@ -12,10 +12,28 @@ type scanner struct {
 	src  string
 	pos  int
 	line int
+
+	// Include context. from is the canonical path of the file being
+	// scanned (empty when parsing a source string with no path). loader
+	// and chain drive <go:require> expansion; see parser.go.
+	from   string
+	loader SourceLoader
+	chain  []includeFrame
 }
 
 func newScanner(src string) *scanner {
 	return &scanner{src: src, line: 1}
+}
+
+// newIncludeScanner is the scanner used for a required file. The include
+// chain carries the files already being expanded, so a cycle is reported
+// instead of recursing forever.
+func newIncludeScanner(src, from string, loader SourceLoader, chain []includeFrame) *scanner {
+	s := newScanner(src)
+	s.from = from
+	s.loader = loader
+	s.chain = chain
+	return s
 }
 
 func (s *scanner) eof() bool {
