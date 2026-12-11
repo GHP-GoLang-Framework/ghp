@@ -408,14 +408,22 @@ func TestParseTemplateGhp(t *testing.T) {
 		t.Fatalf("could not read docs/template.ghp: %v", err)
 	}
 
-	prog, err := Parse(string(data))
+	// The template shows <go:require/> too; give it a stub file so the
+	// canonical syntax file stays parseable without a real project.
+	loader := func(from, path string) (string, string, error) {
+		if path != "partials/header.ghp" {
+			return "", "", fmt.Errorf("unexpected require %q", path)
+		}
+		return "<h1>Header</h1>\n", "/docs/partials/header.ghp", nil
+	}
+	prog, err := ParseWith(string(data), "/docs/index.ghp", loader)
 	if err != nil {
-		t.Fatalf("Parse(docs/template.ghp) failed: %v", err)
+		t.Fatalf("ParseWith(docs/template.ghp) failed: %v", err)
 	}
 
 	wantKinds := []string{
-		"*ast.Import", "*ast.Text", "*ast.Methods", "*ast.Text", "*ast.Statement", "*ast.Text",
-		"*ast.Echo", "*ast.Text", "*ast.If", "*ast.Text",
+		"*ast.Import", "*ast.Text", "*ast.Methods", "*ast.Text", "*ast.Text", "*ast.Text",
+		"*ast.Statement", "*ast.Text", "*ast.Echo", "*ast.Text", "*ast.If", "*ast.Text",
 		"*ast.Switch", "*ast.Text", "*ast.For", "*ast.Text",
 	}
 	if len(prog.Nodes) != len(wantKinds) {
