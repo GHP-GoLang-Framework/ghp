@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ghp/src/internal/goimports"
+	"ghp/src/internal/textutil"
 )
 
 // genRoute pairs a ServeMux pattern ("METHOD /path") with the handler that
@@ -44,14 +45,20 @@ func NewServer() *http.ServeMux {
 // mux.HandleFunc("GET /blog/{slug}", blog.BlogSlug) and
 // mux.HandleFunc("POST /blog/{slug}", blog.BlogSlug).
 func GenRoutes(pages []*Page, module string) string {
-	imports := map[string]bool{}
+	// Two directories can share a package name (for example "admin/posts"
+	// and "posts"). Go imports default to the package's declared name, so
+	// importing both without aliases makes ghproutes.go fail to compile.
+	// Give every subdirectory a stable alias derived from its full path, and
+	// use that alias in both the import block and the handler expressions.
+	aliases := routeAliases(pages)
+	imports := map[string]string{}
 	routes := make([]genRoute, 0, len(pages))
 
 	for _, p := range pages {
 		handler := p.FuncName
 		if p.PkgName != "main" {
-			handler = p.PkgName + "." + p.FuncName
-			imports[module+"/"+p.RelDir] = true
+			handler = aliases[p.RelDir] + "." + p.FuncName
+			imports[module+"/"+p.RelDir] = aliases[p.RelDir]
 		}
 		for _, method := range p.routeMethods() {
 			routes = append(routes, genRoute{method + " " + p.route(), handler})
@@ -65,16 +72,56 @@ func GenRoutes(pages []*Page, module string) string {
 	return fmt.Sprintf(ghpRoutesTmpl, importBlock(imports), routeBlock(routes))
 }
 
+// routeAliases assigns a unique, deterministic import alias to every page
+// directory. A directory whose package name is unique keeps its natural
+// name; colliding directories use their full relative path.
+func routeAliases(pages []*Page) map[string]string {
+	dirs := make([]string, 0, len(pages))
+	counts := map[string]int{}
+	pkgOf := map[string]string{}
+	for _, p := range pages {
+		if p.PkgName == "main" {
+			continue
+		}
+		if _, seen := pkgOf[p.RelDir]; seen {
+			continue
+		}
+		dirs = append(dirs, p.RelDir)
+		pkgOf[p.RelDir] = p.PkgName
+		counts[p.PkgName]++
+	}
+	sort.Strings(dirs)
+
+	used := map[string]bool{"http": true}
+	aliases := make(map[string]string, len(dirs))
+	for _, dir := range dirs {
+		name := pkgOf[dir]
+		if counts[name] > 1 {
+			name = strings.Trim(textutil.StripNonWord(textutil.NormalizeASCII(strings.ReplaceAll(dir, "/", ""))), "0123456789")
+		}
+		if name == "" {
+			name = "page"
+		}
+		candidate := name
+		for suffix := 2; used[candidate]; suffix++ {
+			candidate = fmt.Sprintf("%s%d", name, suffix)
+		}
+		used[candidate] = true
+		aliases[dir] = candidate
+	}
+	return aliases
+}
+
 // importBlock renders the import declaration of ghproutes.go: net/http for
 // the ServeMux handler signature, plus one path per imported subdirectory
 // page. The always-present net/http means a site with no subdirectory page
 // still gets the one-line form. Ex: {"a/b"} ->
 // "import (\n\t\"a/b\"\n\t\"net/http\"\n)".
-func importBlock(imports map[string]bool) string {
+func importBlock(imports map[string]string) string {
 	specs := make([]goimports.Import, 0, len(imports)+1)
 	specs = append(specs, goimports.Import{Path: "net/http"})
-	for imp := range imports {
-		specs = append(specs, goimports.Import{Path: imp})
+	for path, alias := range imports {
+		specs = append(specs, goimports.Import{Path: path, Alias: alias})
 	}
 	return goimports.Compact(specs)
 }

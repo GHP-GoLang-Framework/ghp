@@ -227,3 +227,34 @@ func TestGenRoutesSubdirSortsAndImports(t *testing.T) {
 		}
 	}
 }
+
+// TestGenRoutesAliasesCollidingPackageNames guards a real build failure:
+// "admin/posts" and "posts" both declare package posts, so importing both
+// without aliases redeclares the package name in ghproutes.go.
+func TestGenRoutesAliasesCollidingPackageNames(t *testing.T) {
+	files := []*Page{
+		{RelDir: "", FileName: "index", FuncName: "Index", PkgName: "main", Route: "/"},
+		{RelDir: "posts", FileName: "index", FuncName: "Index", PkgName: "posts", Route: "/posts", Methods: []string{"GET"}},
+		{RelDir: "admin/posts", FileName: "index", FuncName: "Index", PkgName: "posts", Route: "/admin/posts", Methods: []string{"GET", "POST"}},
+	}
+
+	got := GenRoutes(files, "example.com/site")
+
+	fset := token.NewFileSet()
+	if _, err := parser.ParseFile(fset, "ghproutes.go", got, 0); err != nil {
+		t.Fatalf("GenRoutes produced invalid Go: %v\n---\n%s", err, got)
+	}
+	for _, want := range []string{
+		`posts "example.com/site/posts"`,
+		`adminposts "example.com/site/admin/posts"`,
+		`mux.HandleFunc("GET /posts", posts.Index)`,
+		`mux.HandleFunc("POST /admin/posts", adminposts.Index)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Count(got, `"example.com/site/posts"`) != 1 {
+		t.Errorf("expected one plain posts import:\n%s", got)
+	}
+}
